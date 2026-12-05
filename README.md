@@ -1,8 +1,8 @@
 # 🪻 Hortensín — la maceta que te escribe cuando tiene sed
 
-Maceta inteligente con **ESP32** que mide la humedad de la tierra, la temperatura y la humedad del aire; te escribe **cartas con datos curiosos** cuando tiene sed y se **riega por pulsos** desde una página web (o sola, si llega a nivel crítico).
+Prototipo IoT con **ESP32** que mide la humedad del suelo de una hortensia azul, muestra su estado con **cuatro LEDs**, enciende una **bomba de 5 V** cuando la tierra llega a nivel crítico y se controla desde el celular con una **página web local**, donde la planta escribe **cartas** sobre su estado. Todo funciona dentro del ESP32, sin internet.
 
-**TC1004B · Reto IoT** · Tecnológico de Monterrey
+**TC1004B · Reto IoT** · Tecnológico de Monterrey  
 **Profesor:** Pedro Nájera García
 
 **Equipo**
@@ -11,42 +11,96 @@ Maceta inteligente con **ESP32** que mide la humedad de la tierra, la temperatur
 - Armando Villicaña Gallardo
 - Eugenio Aguilera Nieto
 
+📘 **Documentación completa:** [booklet/Hortensin_Booklet.pdf](booklet/Hortensin_Booklet.pdf)
+
 ---
 
 ## 📁 Contenido del repositorio
 
 | Carpeta | Qué tiene |
 |---|---|
-| `plataforma-web/` | Interfaz web (5 pantallas), API REST y script de la base de datos |
-| `esp32/` | Código del ESP32 *(próximamente)* |
-| `pcb/` | Diseño de la PCB en KiCad *(próximamente)* |
-| `documentacion/` | Manuales de componentes *(próximamente)* |
-| `presentacion/` | Diapositivas de la presentación final *(próximamente)* |
-| `booklet/` | Booklet del proyecto *(próximamente)* |
+| `esp32/` | Código final del ESP32: `Hortensin_Movil/Hortensin_Movil.ino` |
+| `booklet/` | Booklet con la documentación técnica del proyecto |
+| `documentacion/` | Diagramas de conexiones y de funcionamiento, y enlaces a los manuales de los componentes |
+| `presentacion/` | Diapositivas de la presentación final |
+| `plataforma-web/` | Plataforma web original con base de datos MySQL *(antecedente, no conectada al prototipo final)* |
 
 ## ⚙️ Cómo funciona
 
-1. **Mide:** el ESP32 lee la tierra, la temperatura y la humedad del aire cada minuto y lo manda a la API.
-2. **Avisa:** con 3 lecturas seguidas abajo de **35**, Hortensín escribe una carta con un dato curioso.
-3. **Riega:** al tocar *“Darle un trago”*, la bomba riega por pulsos cortos (máximo 3).
-4. **Comprueba:** vuelve a medir y responde *“¡Ya me llegó!”* o *“revisa el depósito”*.
+1. **Mide:** el sensor capacitivo lee la humedad de la tierra (GPIO 34, ADC de 12 bits) y el ESP32 promedia 20 muestras.
+2. **Clasifica:** compara la lectura con tres umbrales y enciende un LED. *Un valor ADC mayor significa tierra más seca.*
 
-Si la tierra baja de **20** (nivel crítico), se riega sola y deja una nota.
+| Nivel | LED | Lectura ADC | Estado |
+|---|---|---|---|
+| 1 | 🔵 Azul | 1 – 1792 | Óptimo |
+| 2 | 🟢 Verde | 1793 – 1957 | Adecuado |
+| 3 | 🟡 Amarillo | 1958 – 2040 | Bajo |
+| 4 | 🔴 Rojo | 2041 – 4094 | Crítico |
 
-```
-Sensores → ESP32 ⇄ (Wi-Fi · HTTP + JSON) ⇄ API Node.js ⇄ MySQL
-                                              ⇅
-                                         Página web
-```
+Las lecturas 0 y 4095 se toman como error del sensor y bloquean el riego.
+
+3. **Riega:** en nivel rojo enciende la bomba **10 s**. No vuelve a regar hasta que la tierra regresa a verde o azul.
+4. **Avisa:** cada evento genera una **carta** en la página: feliz, con sed, riego iniciado, riego terminado, error del sensor, etc.
+
+### Modos
+
+| Modo | Comando | Qué hace |
+|---|---|---|
+| ESPERA | `0` / STOP | Bomba y LEDs apagados (modo inicial) |
+| DEMO | `1` / DEMO | Simula los 4 niveles (2 s cada LED) y enciende la bomba 5 s; se repite en ciclos de ~11 s |
+| REAL | `2` / REAL | Usa el sensor físico, con una lectura cada segundo |
+
+> ⚠️ La DEMO sigue corriendo aunque se cierre la página y enciende la bomba en cada ciclo: hay que supervisarla.
 
 ## 🔌 Hardware y conexiones
 
 | Componente | Conexión |
 |---|---|
-| ESP32 DevKit V1 (30 pines) | Alimentado por su propio USB |
-| Sensor de humedad capacitivo v1.2 | GPIO34 (ADC1) · 3V3 |
-| DHT11 (temperatura y humedad) | GPIO4 · 3V3 |
-| LED rojo / amarillo / verde / azul | GPIO23 / 21 / 18 / 15 (con 220 Ω) |
-| 74LS08 (compuerta AND) | Pata 1 ← GPIO17 (REQ) · Pata 2 ← GPIO16 (PERM) · Pata 14 = 5 V · Pata 7 = GND |
-| MOSFET IRLZ44N | Gate ← pata 3 de la 74LS08 (220 Ω, 10 kΩ a GND) · Source a GND · Drain a bomba (−) |
-| Minibomba 5 V | (+) a
+| ESP32-WROOM-DA (placa de desarrollo) | Alimentado por USB con un cargador de 5 V (VIN sin conectar) |
+| Sensor capacitivo HW-390 V2.0 | AOUT → GPIO 34 (máximo 3.3 V) |
+| Módulo relevador 5 V | IN → GPIO 2 (activo en LOW) · VCC y COM → +5 V de la segunda fuente · NO → bomba (+) |
+| Bomba DC 5 V | (+) a NO del relevador · (−) a tierra común |
+| LED azul / verde / amarillo / rojo | GPIO 13 / 12 / 14 / 27 (activos en HIGH, cada uno con su resistencia) |
+| Tierras | Negativo de la segunda fuente, GND del ESP32, sensor, relevador, cátodos de los LEDs y negativo de la bomba, todos unidos |
+
+Se usan **dos fuentes de 5 V**: una para el ESP32 y otra para el relevador y la bomba, con **positivos separados y tierra común**.
+
+![Diagrama de conexiones](documentacion/Diagrama_conexiones.png)
+
+> GPIO 2 y GPIO 12 son pines de arranque del ESP32: no se debe alterar su estado con circuitos externos durante el encendido.
+
+## 📶 Cómo usarlo
+
+1. En **Arduino IDE**, instala el paquete de placas **ESP32 (Espressif)** y elige la placa **ESP32-WROOM-DA Module**. No se necesitan librerías extra: `WiFi.h` y `WebServer.h` vienen incluidas.
+2. Carga `esp32/Hortensin_Movil/Hortensin_Movil.ino`.
+3. Abre el **Monitor serie a 115200**: debe aparecer `[WIFI] Hortensin / http://192.168.4.1`.
+4. En el celular, conéctate a la red **Hortensin** (contraseña `Hortensin123`) y abre **http://192.168.4.1**.
+5. Elige **Modo real**, **Demo continua** o **STOP**. También puedes escribir `0`, `1` o `2` en el Monitor serie.
+
+## 🔗 Rutas del servidor (ESP32)
+
+| Ruta | Método | Para qué |
+|---|---|---|
+| `/` | GET | Página móvil |
+| `/estado` | GET | Estado en JSON: modo, ADC, nivel, bomba, tiempo restante y cartas |
+| `/modo` | POST | Cambia el modo (`REAL`, `DEMO` o `STOP`) |
+| `/leer` | POST | Marca una carta como leída |
+
+Las cartas se guardan en la RAM del ESP32 (máximo 12 reales y 12 de demo) y se borran al reiniciarlo.
+
+## 🗄️ Plataforma web original
+
+Antes del prototipo final desarrollamos una plataforma más completa en `plataforma-web/`: **Node.js + Express + MySQL**, con 5 pantallas (Inicio, Monitoreo, Riego, Historial y Cartas) y un simulador del ESP32. **El firmware final no se conecta a ella**; queda como antecedente y posible ampliación.
+
+Para correrla: instala Node.js y MySQL, escribe tu contraseña de MySQL en `plataforma-web/config.js` y, dentro de la carpeta `plataforma-web`, ejecuta:
+
+```bash
+npm install
+npm start          # abre http://localhost:3000
+npm run simulador  # en otra terminal, simula al ESP32
+```
+
+## 📎 Enlaces
+
+- 📘 Booklet: [booklet/Hortensin_Booklet.pdf](booklet/Hortensin_Booklet.pdf)
+- 🎥 Video de la presentación: *[agregar enlace]*
